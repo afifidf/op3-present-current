@@ -10,9 +10,13 @@ Baca Present Current 20 servo XM430-W350 pada robot OP3 lewat U2D2.
 PENTING: jalankan saat op3_manager TIDAK jalan. Satu port U2D2 hanya bisa
 dipakai satu program; kalau op3_manager aktif, paket keduanya akan bertabrakan.
 
+Syarat:
+    source /opt/ros/jazzy/setup.bash      # dynamixel_sdk sudah ikut ROS 2 Jazzy
+    (tanpa ROS: python3 -m venv v && v/bin/pip install dynamixel-sdk)
+
 Pemakaian:
-    pip install dynamixel-sdk
     python3 baca_present_current.py                      # default /dev/ttyUSB0, 2 Mbps, 50 Hz
+    python3 baca_present_current.py --nyalakan-daya      # bila daya servo mati (op3_manager belum pernah jalan)
     python3 baca_present_current.py --hz 100 --durasi 30
     python3 baca_present_current.py --ids 1-6,19,20 --csv lengan.csv
 Hentikan dengan Ctrl+C; ringkasan min/rata-rata/maks tiap servo akan dicetak.
@@ -28,13 +32,18 @@ from datetime import datetime
 try:
     from dynamixel_sdk import COMM_SUCCESS, GroupSyncRead, PacketHandler, PortHandler
 except ImportError:
-    print("[GAGAL] Modul dynamixel_sdk belum terpasang. Jalankan: pip install dynamixel-sdk")
+    print("[GAGAL] Modul dynamixel_sdk tidak ditemukan.")
+    print("        Di robot (ROS 2 Jazzy): source /opt/ros/jazzy/setup.bash lalu jalankan lagi.")
+    print("        Tanpa ROS: python3 -m venv v && v/bin/pip install dynamixel-sdk, "
+          "lalu jalankan dengan v/bin/python3.")
     sys.exit(1)
 
 ADDR_PRESENT_CURRENT = 126
 LEN_PRESENT_CURRENT = 2
 MA_PER_LSB = 2.69
 PROTOCOL = 2.0
+ID_OPENCR = 200            # OpenCR / sub-controller di bus yang sama
+ADDR_DXL_POWER = 24        # dynamixel_power (OPEN-CR.device), 1 = daya servo nyala
 
 # Nama sendi sesuai op3_manager/config/OP3.robot
 NAMA_SENDI = {
@@ -94,16 +103,46 @@ def buka_port(nama, baud):
     return port
 
 
+def cek_latency(nama_port):
+    """FTDI default 16 ms membuat Sync Read lambat; ROBOTIS menyarankan 1 ms."""
+    berkas = f"/sys/bus/usb-serial/devices/{os.path.basename(nama_port)}/latency_timer"
+    try:
+        with open(berkas) as fl:
+            nilai = int(fl.read().strip())
+    except (OSError, ValueError):
+        return
+    if nilai > 1:
+        print(f"[PERINGATAN] latency_timer {os.path.basename(nama_port)} = {nilai} ms, laju baca bisa "
+              f"tidak tercapai. Perbaiki: echo 1 | sudo tee {berkas}")
+    else:
+        print(f"[OK] latency_timer {nilai} ms.")
+
+
+def nyalakan_daya(port, paket):
+    """Tulis dynamixel_power = 1 ke ID 200, seperti op3_manager saat start."""
+    hasil, err = paket.write1ByteTxRx(port, ID_OPENCR, ADDR_DXL_POWER, 1)
+    if hasil != COMM_SUCCESS:
+        print(f"[PERINGATAN] Gagal menyalakan daya servo lewat ID {ID_OPENCR}: "
+              f"{paket.getTxRxResult(hasil)}")
+        return
+    print(f"[OK] Daya servo dinyalakan (ID {ID_OPENCR} alamat {ADDR_DXL_POWER} = 1). Torsi tetap mati.")
+    time.sleep(1.0)   # beri waktu servo menyala sebelum di-ping
+
+
 def cek_servo(port, paket, ids):
     """Ping tiap ID; kembalikan daftar ID yang menjawab."""
     hidup = []
     for i in ids:
         model, hasil, err = paket.ping(port, i)
-        if hasil == COMM_SUCCESS and err == 0:
+        if hasil == COMM_SUCCESS:
             hidup.append(i)
+            if err != 0:
+                # Bit alert (hardware error) tetap menjawab, arusnya tetap bisa dibaca.
+                print(f"[PERINGATAN] ID {i:2d} ({NAMA_SENDI.get(i, '?')}) menjawab dengan status error: "
+                      f"{paket.getRxPacketError(err)}")
         else:
-            alasan = paket.getTxRxResult(hasil) if hasil != COMM_SUCCESS else paket.getRxPacketError(err)
-            print(f"[PERINGATAN] ID {i:2d} ({NAMA_SENDI.get(i, '?')}) tidak menjawab ping: {alasan}")
+            print(f"[PERINGATAN] ID {i:2d} ({NAMA_SENDI.get(i, '?')}) tidak menjawab ping: "
+                  f"{paket.getTxRxResult(hasil)}")
     print(f"[OK] {len(hidup)} dari {len(ids)} servo menjawab.")
     return hidup
 
@@ -117,6 +156,8 @@ def main():
     ap.add_argument("--durasi", type=float, default=0.0, help="detik; 0 = sampai Ctrl+C")
     ap.add_argument("--csv", default="", help="nama berkas CSV (default otomatis)")
     ap.add_argument("--tampil", type=float, default=0.5, help="selang cetak ke terminal, detik")
+    ap.add_argument("--nyalakan-daya", action="store_true",
+                    help="nyalakan daya servo lewat OpenCR/sub-controller (ID 200 alamat 24) sebelum membaca")
     args = ap.parse_args()
 
     try:
@@ -131,11 +172,19 @@ def main():
     print("[INFO] Pastikan op3_manager TIDAK sedang jalan (port U2D2 hanya untuk satu program).")
     port = buka_port(args.port, args.baud)
     paket = PacketHandler(PROTOCOL)
+    cek_latency(args.port)
 
-    hidup = cek_servo(port, paket, ids)
+    try:
+        if args.nyalakan_daya:
+            nyalakan_daya(port, paket)
+        hidup = cek_servo(port, paket, ids)
+    except KeyboardInterrupt:
+        print("\n[INFO] Dihentikan pengguna.")
+        port.closePort()
+        sys.exit(1)
     if not hidup:
-        print("[GAGAL] Tidak ada servo yang menjawab. Cek daya servo (OpenCR/sub-controller "
-              "alamat 24 = 1), kabel bus, dan baud.")
+        print("[GAGAL] Tidak ada servo yang menjawab. Kemungkinan daya servo mati: coba "
+              "--nyalakan-daya. Cek juga kabel bus dan baud.")
         port.closePort()
         sys.exit(1)
 
