@@ -51,13 +51,8 @@ disturb the robot's motion.
 To record current during standing and walking, keep `op3_manager` as the only bus master:
 
 1. Add `present_current` to the bulk read items of the 20 servos in
-   `op3_manager/config/OP3.robot` (patch in `robot/OP3.robot.present_current.patch`, or the
-   one-liner below), then rebuild/restart `op3_manager`:
-
-   ```bash
-   sed -i -E '/^dynamixel .*XM430-W350/ s/position_d_gain\s*$/position_d_gain, present_current/' \
-       op3_manager/config/OP3.robot
-   ```
+   `op3_manager/config/OP3.robot` (see [Installing the OP3.robot patch](#installing-the-op3robot-patch)),
+   then rebuild and restart `op3_manager`.
 
    `robotis_controller` then reads register 126 in the same Bulk Read (XM430 uses indirect
    addresses, so this adds 2 bytes per servo) and publishes it in
@@ -74,6 +69,71 @@ To record current during standing and walking, keep `op3_manager` as the only bu
    It converts `effort` back to mA (`round(effort * 149.795386991) * 2.69`), writes a CSV with
    the message stamp and prints the same min / mean / max summary. If every value stays 0 it
    warns that `present_current` is probably missing from `OP3.robot`.
+
+### Installing the OP3.robot patch
+
+Run these on the robot's NUC. Replace `~/RobotisSoccer2Yaw` with the path of the robot's ROS 2
+workspace.
+
+1. Get this repository:
+
+   ```bash
+   git clone https://github.com/afifidf/op3-present-current.git ~/op3-present-current
+   ```
+
+2. Go to the ROBOTIS-OP3 folder of the workspace and back up the original file:
+
+   ```bash
+   cd ~/RobotisSoccer2Yaw/src/ROBOTIS-OP3
+   cp op3_manager/config/OP3.robot op3_manager/config/OP3.robot.bak
+   ```
+
+3. Try the patch without changing anything:
+
+   ```bash
+   patch -p1 --dry-run < ~/op3-present-current/robot/OP3.robot.present_current.patch
+   ```
+
+   Continue only if the output is `checking file op3_manager/config/OP3.robot` with no
+   `FAILED`.
+
+4. Apply it and check that 20 lines changed:
+
+   ```bash
+   patch -p1 < ~/op3-present-current/robot/OP3.robot.present_current.patch
+   grep -c present_current op3_manager/config/OP3.robot      # must print 20
+   ```
+
+   If the dry run failed (the robot's `OP3.robot` differs from the one the patch was made
+   from), add the item with `sed` instead, then run the `grep` check again:
+
+   ```bash
+   sed -i -E '/^dynamixel .*XM430-W350/ s/position_d_gain\s*$/position_d_gain, present_current/' \
+       op3_manager/config/OP3.robot
+   ```
+
+5. Rebuild `op3_manager`. This is required: the launch file reads the copy of `OP3.robot` in
+   `install/share`, not the one in `src`.
+
+   ```bash
+   cd ~/RobotisSoccer2Yaw
+   colcon build --packages-select op3_manager
+   source install/setup.bash
+   ```
+
+6. Start the bringup as usual with the robot supported, then check that currents arrive:
+
+   ```bash
+   ros2 topic echo /robotis/present_joint_states --once --field effort
+   ```
+
+   Values that are not all 0 mean the patch is active.
+
+To undo: restore the backup and rebuild (step 5).
+
+```bash
+cp op3_manager/config/OP3.robot.bak op3_manager/config/OP3.robot
+```
 
 Check the control loop after the change (for example `op3_manager` warnings about a long
 cycle) before walking: the extra 40 bytes per cycle are about 0.2 ms at 2 Mbps, not yet
