@@ -41,12 +41,55 @@ python3 baca_present_current.py --nyalakan-daya       # switch servo power on fi
 
 Joint names follow `op3_manager/config/OP3.robot` (ID 1 `r_sho_pitch` ... ID 20 `head_tilt`).
 
+## Recording current while the robot moves
+
+`baca_present_current.py` opens the U2D2 itself, so it can only run while `op3_manager` is
+stopped (torque off, robot limp). It now refuses to start if another process already holds the
+port: Linux does not lock serial ports, so two programs on one bus would collide and can
+disturb the robot's motion.
+
+To record current during standing and walking, keep `op3_manager` as the only bus master:
+
+1. Add `present_current` to the bulk read items of the 20 servos in
+   `op3_manager/config/OP3.robot` (patch in `robot/OP3.robot.present_current.patch`, or the
+   one-liner below), then rebuild/restart `op3_manager`:
+
+   ```bash
+   sed -i -E '/^dynamixel .*XM430-W350/ s/position_d_gain\s*$/position_d_gain, present_current/' \
+       op3_manager/config/OP3.robot
+   ```
+
+   `robotis_controller` then reads register 126 in the same Bulk Read (XM430 uses indirect
+   addresses, so this adds 2 bytes per servo) and publishes it in
+   `/robotis/present_joint_states` as `effort` = raw / 149.795386991
+   (`torque_to_current_value_ratio` in `XM430-W350.device`).
+
+2. Run the ROS logger next to the bringup:
+
+   ```bash
+   source /opt/ros/jazzy/setup.bash
+   python3 rekam_arus_ros.py --durasi 60 --csv jalan.csv
+   ```
+
+   It converts `effort` back to mA (`round(effort * 149.795386991) * 2.69`), writes a CSV with
+   the message stamp and prints the same min / mean / max summary. If every value stays 0 it
+   warns that `present_current` is probably missing from `OP3.robot`.
+
+Check the control loop after the change (for example `op3_manager` warnings about a long
+cycle) before walking: the extra 40 bytes per cycle are about 0.2 ms at 2 Mbps, not yet
+measured on the robot.
+
 A servo that answers with an error status (for example a hardware alert) is still read and
 reported as a warning.
 
-## Tested
+## Tested (no robot yet)
 
-Against an emulated Protocol 2.0 bus (20 XM430 + ID 200 on a virtual serial port, ROS 2 Jazzy
-`dynamixel_sdk` 4.0.3): 20/20 servos at 50 Hz and a subset at 100 Hz with no failed Sync Read,
-signed values converted correctly, power-off and missing-port cases give a clear error. Not yet
-run on the physical robot.
+- `test/fake_bus.py` emulates a Protocol 2.0 bus (20 XM430 + ID 200) on a pty. With ROS 2
+  Jazzy `dynamixel_sdk` 4.0.3: 20/20 servos at 50 Hz and a subset at 100 Hz with no failed
+  Sync Read, signed values converted correctly, power-off, missing-port and port-in-use cases
+  stop with a clear message.
+- `test/fake_joint_states.py` publishes `/robotis/present_joint_states` at 125 Hz with effort
+  encoded like `robotis_controller`: `rekam_arus_ros.py` recovers the exact mA values, warns
+  when all efforts are 0 and when no message arrives.
+
+Neither script has run on the physical robot yet.

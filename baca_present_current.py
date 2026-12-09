@@ -83,6 +83,32 @@ def urai_ids(teks):
     return sorted(set(hasil))
 
 
+def pemakai_port(nama):
+    """Daftar (pid, perintah) proses lain yang sedang membuka port ini (dibaca dari /proc)."""
+    try:
+        target = os.path.realpath(nama)
+    except OSError:
+        return []
+    hasil = []
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit() or int(pid) == os.getpid():
+            continue
+        try:
+            fds = os.listdir(f"/proc/{pid}/fd")
+        except OSError:
+            continue          # proses milik user lain / sudah selesai
+        for fd in fds:
+            try:
+                if os.readlink(f"/proc/{pid}/fd/{fd}") == target:
+                    with open(f"/proc/{pid}/cmdline", "rb") as fc:
+                        cmd = fc.read().replace(b"\0", b" ").decode(errors="replace").strip()
+                    hasil.append((int(pid), cmd[:80]))
+                    break
+            except OSError:
+                continue
+    return hasil
+
+
 def buka_port(nama, baud):
     port = PortHandler(nama)
     try:
@@ -170,6 +196,16 @@ def main():
         sys.exit(1)
 
     print("[INFO] Pastikan op3_manager TIDAK sedang jalan (port U2D2 hanya untuk satu program).")
+    lain = pemakai_port(args.port)
+    if lain:
+        # Linux tidak mengunci port serial: dua program bisa membukanya bersamaan dan paket
+        # keduanya bertabrakan di bus (gerakan robot bisa terganggu). Jadi tolak di sini.
+        print(f"[GAGAL] {args.port} sedang dipakai proses lain:")
+        for pid, cmd in lain:
+            print(f"        PID {pid}: {cmd}")
+        print("        Hentikan dulu proses itu. Untuk merekam arus saat robot bergerak, pakai "
+              "rekam_arus_ros.py (lewat op3_manager).")
+        sys.exit(1)
     port = buka_port(args.port, args.baud)
     paket = PacketHandler(PROTOCOL)
     cek_latency(args.port)
