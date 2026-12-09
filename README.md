@@ -1,119 +1,98 @@
 # op3-present-current
 
-Read the Present Current of the 20 XM430-W350 servos on a ROBOTIS OP3 through a U2D2, using
-Dynamixel Protocol 2.0 Sync Read (address 126, 2 bytes, 2.69 mA per LSB, signed).
+Skrip ini membaca arus dari register *Present Current* pada 20 servo XM430-W350 di ROBOTIS OP3 melalui U2D2. Pembacaan menggunakan Sync Read pada Dynamixel Protocol 2.0. Register ini berada di alamat 126 dan berisi bilangan bulat bertanda berukuran 2 byte dengan skala 2,69 mA per LSB.
 
-The script prints a compact live view in the terminal, writes a CSV (time, raw value and mA per
-servo) and prints a min / mean / max summary per servo when it stops.
+Skrip menampilkan hasil pembacaan secara langsung di terminal dan mencatat waktu, nilai mentah, serta arus dalam mA untuk setiap servo ke berkas CSV. Saat berhenti, skrip menampilkan arus minimum, rata-rata, dan maksimum tiap servo.
 
-## Requirements
+## Persyaratan
 
-- Python 3 with `dynamixel_sdk`. On the robot (ROS 2 Jazzy) it ships with ROS:
-  `source /opt/ros/jazzy/setup.bash`. Without ROS, use a venv:
-  `python3 -m venv v && v/bin/pip install dynamixel-sdk` (plain `pip install` is blocked on
-  Ubuntu 24.04).
-- U2D2 connected to the servo bus.
-- `op3_manager` must **not** be running (only one program can use the U2D2 port).
-- Servo power on. `op3_manager` normally switches it on at start (OpenCR ID 200, address 24).
-  If it has not run since the OpenCR was powered, add `--nyalakan-daya`; torque stays off.
-- Recommended: FTDI latency timer 1 ms (the script warns if it is higher):
-  `echo 1 | sudo tee /sys/bus/usb-serial/devices/ttyUSB0/latency_timer`
+- Gunakan Python 3 dengan `dynamixel_sdk`. Pada robot dengan ROS 2 Jazzy, paket ini sudah disertakan dalam ROS. Jalankan `source /opt/ros/jazzy/setup.bash`. Jika menggunakan Python tanpa ROS, buat lingkungan virtual dengan `python3 -m venv v && v/bin/pip install dynamixel-sdk` karena Ubuntu 24.04 memblokir pemasangan langsung dengan `pip install`.
+- Hubungkan U2D2 ke bus servo.
+- Pastikan `op3_manager` **sudah berhenti**. Hanya satu program yang boleh menggunakan port U2D2 pada satu waktu.
+- Pastikan daya servo menyala. Saat mulai berjalan, `op3_manager` biasanya menyalakan daya servo melalui OpenCR (ID 200, alamat 24). Jika `op3_manager` belum dijalankan sejak OpenCR dinyalakan, tambahkan `--nyalakan-daya`. Torsi servo tetap nonaktif.
+- Atur pewaktu latensi FTDI ke nilai yang disarankan, yaitu 1 ms, dengan perintah `echo 1 | sudo tee /sys/bus/usb-serial/devices/ttyUSB0/latency_timer`. Skrip memberi peringatan jika nilainya lebih tinggi.
 
-## Usage
+## Penggunaan
 
 ```bash
-python3 baca_present_current.py                      # /dev/ttyUSB0, 2 Mbps, IDs 1-20, 50 Hz
+python3 baca_present_current.py                      # /dev/ttyUSB0, 2 Mbps, ID 1–20, 50 Hz
 python3 baca_present_current.py --hz 100 --durasi 30
 python3 baca_present_current.py --ids 1-6,19,20 --csv lengan.csv
-python3 baca_present_current.py --nyalakan-daya       # switch servo power on first
+python3 baca_present_current.py --nyalakan-daya       # nyalakan daya servo terlebih dahulu
 ```
 
-| Option | Default | Meaning |
+| Opsi | Nilai bawaan | Keterangan |
 |---|---|---|
-| `--port` | `/dev/ttyUSB0` | Serial port of the U2D2 |
-| `--baud` | `2000000` | Bus baud rate |
-| `--ids` | `1-20` | Servo IDs, e.g. `1-6,19,20` |
-| `--hz` | `50` | Read rate |
-| `--durasi` | `0` | Duration in seconds, 0 = until Ctrl+C |
-| `--csv` | auto (`present_current_<time>.csv`) | Output file |
-| `--tampil` | `0.5` | Terminal print interval in seconds |
-| `--nyalakan-daya` | off | Write 1 to ID 200 address 24 (servo power) before reading |
+| `--port` | `/dev/ttyUSB0` | Port serial U2D2 |
+| `--baud` | `2000000` | Laju baud bus |
+| `--ids` | `1-20` | ID servo, misalnya `1-6,19,20` |
+| `--hz` | `50` | Frekuensi pembacaan dalam Hz |
+| `--durasi` | `0` | Durasi dalam detik. Nilai 0 berarti pembacaan berlangsung sampai Ctrl+C ditekan |
+| `--csv` | Otomatis (`present_current_<time>.csv`) | Berkas keluaran |
+| `--tampil` | `0.5` | Selang waktu antartampilan di terminal, dalam detik |
+| `--nyalakan-daya` | Nonaktif | Menulis nilai 1 ke alamat 24 pada ID 200 untuk menyalakan daya servo sebelum pembacaan |
 
-Joint names follow `op3_manager/config/OP3.robot` (ID 1 `r_sho_pitch` ... ID 20 `head_tilt`).
+Nama sendi mengikuti `op3_manager/config/OP3.robot`, mulai dari `r_sho_pitch` (ID 1) hingga `head_tilt` (ID 20).
 
-## Recording current while the robot moves
+## Merekam arus saat robot bergerak
 
-`baca_present_current.py` opens the U2D2 itself, so it can only run while `op3_manager` is
-stopped (torque off, robot limp). It now refuses to start if another process already holds the
-port: Linux does not lock serial ports, so two programs on one bus would collide and can
-disturb the robot's motion.
+`baca_present_current.py` membuka port U2D2 secara langsung, sehingga skrip ini hanya dapat berjalan saat `op3_manager` berhenti. Dalam kondisi ini, torsi servo nonaktif dan sendi robot bebas bergerak. Skrip menolak berjalan jika proses lain sudah menggunakan port tersebut. Linux tidak mengunci port serial, sehingga dua program yang mengakses bus yang sama dapat mengirim perintah yang saling bertabrakan dan mengganggu gerakan robot.
 
-To record current during standing and walking, keep `op3_manager` as the only bus master:
+Untuk merekam arus saat robot berdiri atau berjalan, gunakan `op3_manager` sebagai satu-satunya pengendali bus.
 
-1. Add `present_current` to the bulk read items of the 20 servos in
-   `op3_manager/config/OP3.robot` (see [Installing the OP3.robot patch](#installing-the-op3robot-patch)),
-   then rebuild and restart `op3_manager`.
+1. Tambahkan `present_current` ke daftar parameter Bulk Read untuk 20 servo di `op3_manager/config/OP3.robot`, lalu kompilasi ulang dan jalankan kembali `op3_manager`. Ikuti langkah di bagian [Memasang patch OP3.robot](#memasang-patch-op3robot).
 
-   `robotis_controller` then reads register 126 in the same Bulk Read (XM430 uses indirect
-   addresses, so this adds 2 bytes per servo) and publishes it in
-   `/robotis/present_joint_states` as `effort` = raw / 149.795386991
-   (`torque_to_current_value_ratio` in `XM430-W350.device`).
+   Setelah itu, `robotis_controller` membaca register 126 dalam operasi Bulk Read yang sama. XM430 menggunakan pengalamatan tidak langsung, sehingga pembacaan ini menambah 2 byte per servo. Pengendali memublikasikan hasilnya pada topik `/robotis/present_joint_states` dalam kolom `effort`. Nilainya adalah nilai mentah dibagi 149.795386991, sesuai dengan `torque_to_current_value_ratio` di `XM430-W350.device`.
 
-2. Run the ROS logger next to the bringup:
+2. Jalankan skrip pencatat ROS saat sistem kendali robot sedang berjalan.
 
    ```bash
    source /opt/ros/jazzy/setup.bash
    python3 rekam_arus_ros.py --durasi 60 --csv jalan.csv
    ```
 
-   It converts `effort` back to mA (`round(effort * 149.795386991) * 2.69`), writes a CSV with
-   the message stamp and prints the same min / mean / max summary. If every value stays 0 it
-   warns that `present_current` is probably missing from `OP3.robot`.
+   Skrip mengonversi `effort` kembali ke mA dengan rumus `round(effort * 149.795386991) * 2.69`, mencatat hasil beserta cap waktu pesan ke berkas CSV, lalu menampilkan arus minimum, rata-rata, dan maksimum tiap servo. Jika semua nilai tetap 0, skrip memperingatkan bahwa `present_current` mungkin belum tercantum di `OP3.robot`.
 
-### Installing the OP3.robot patch
+### Memasang patch OP3.robot
 
-Run these on the robot's NUC. Replace `~/RobotisSoccer2Yaw` with the path of the robot's ROS 2
-workspace.
+Jalankan perintah berikut di NUC robot. Ganti `~/RobotisSoccer2Yaw` dengan lokasi ruang kerja ROS 2 pada robot.
 
-1. Get this repository:
+1. Salin repositori ini ke NUC.
 
    ```bash
    git clone https://github.com/afifidf/op3-present-current.git ~/op3-present-current
    ```
 
-2. Go to the ROBOTIS-OP3 folder of the workspace and back up the original file:
+2. Masuk ke direktori ROBOTIS-OP3 di ruang kerja, lalu buat salinan cadangan berkas asli.
 
    ```bash
    cd ~/RobotisSoccer2Yaw/src/ROBOTIS-OP3
    cp op3_manager/config/OP3.robot op3_manager/config/OP3.robot.bak
    ```
 
-3. Try the patch without changing anything:
+3. Uji apakah patch dapat diterapkan tanpa mengubah berkas.
 
    ```bash
    patch -p1 --dry-run < ~/op3-present-current/robot/OP3.robot.present_current.patch
    ```
 
-   Continue only if the output is `checking file op3_manager/config/OP3.robot` with no
-   `FAILED`.
+   Lanjutkan ke pemasangan patch jika muncul `checking file op3_manager/config/OP3.robot` tanpa pesan `FAILED`.
 
-4. Apply it and check that 20 lines changed:
+4. Terapkan patch dan pastikan ada 20 baris yang memuat `present_current`.
 
    ```bash
    patch -p1 < ~/op3-present-current/robot/OP3.robot.present_current.patch
-   grep -c present_current op3_manager/config/OP3.robot      # must print 20
+   grep -c present_current op3_manager/config/OP3.robot      # hasilnya harus 20
    ```
 
-   If the dry run failed (the robot's `OP3.robot` differs from the one the patch was made
-   from), add the item with `sed` instead, then run the `grep` check again:
+   Jika pengujian pada langkah 3 gagal karena berkas `OP3.robot` pada robot berbeda dari berkas acuan patch, tambahkan `present_current` dengan perintah `sed` berikut, lalu ulangi pemeriksaan dengan `grep`.
 
    ```bash
    sed -i -E '/^dynamixel .*XM430-W350/ s/position_d_gain\s*$/position_d_gain, present_current/' \
        op3_manager/config/OP3.robot
    ```
 
-5. Rebuild `op3_manager`. This is required: the launch file reads the copy of `OP3.robot` in
-   `install/share`, not the one in `src`.
+5. Kompilasi ulang `op3_manager`. Langkah ini diperlukan karena berkas peluncuran membaca salinan `OP3.robot` di `install/share`. Perubahan di `src` baru digunakan setelah kompilasi ulang.
 
    ```bash
    cd ~/RobotisSoccer2Yaw
@@ -121,35 +100,27 @@ workspace.
    source install/setup.bash
    ```
 
-6. Start the bringup as usual with the robot supported, then check that currents arrive:
+6. Sangga robot, jalankan sistem kendali seperti biasa, lalu periksa apakah data arus sudah diterima.
 
    ```bash
    ros2 topic echo /robotis/present_joint_states --once --field effort
    ```
 
-   Values that are not all 0 mean the patch is active.
+   Jika setidaknya satu nilai berbeda dari 0, patch sudah aktif.
 
-To undo: restore the backup and rebuild (step 5).
+Untuk membatalkan perubahan, jalankan perintah berikut dari direktori ROBOTIS-OP3, lalu ulangi kompilasi pada langkah 5.
 
 ```bash
 cp op3_manager/config/OP3.robot.bak op3_manager/config/OP3.robot
 ```
 
-Check the control loop after the change (for example `op3_manager` warnings about a long
-cycle) before walking: the extra 40 bytes per cycle are about 0.2 ms at 2 Mbps, not yet
-measured on the robot.
+Sebelum menjalankan gerakan berjalan, periksa siklus kendali setelah perubahan ini. Perhatikan apakah `op3_manager` memberi peringatan bahwa siklus terlalu lama. Pada 2 Mbps, tambahan 40 byte per siklus diperkirakan memerlukan sekitar 0,2 ms. Waktu tambahan ini belum diukur pada robot.
 
-A servo that answers with an error status (for example a hardware alert) is still read and
-reported as a warning.
+Jika servo mengembalikan status kesalahan, misalnya peringatan perangkat keras, skrip tetap membaca data servo dan menampilkan peringatan.
 
-## Tested (no robot yet)
+## Hasil pengujian simulasi
 
-- `test/fake_bus.py` emulates a Protocol 2.0 bus (20 XM430 + ID 200) on a pty. With ROS 2
-  Jazzy `dynamixel_sdk` 4.0.3: 20/20 servos at 50 Hz and a subset at 100 Hz with no failed
-  Sync Read, signed values converted correctly, power-off, missing-port and port-in-use cases
-  stop with a clear message.
-- `test/fake_joint_states.py` publishes `/robotis/present_joint_states` at 125 Hz with effort
-  encoded like `robotis_controller`: `rekam_arus_ros.py` recovers the exact mA values, warns
-  when all efforts are 0 and when no message arrives.
+- `test/fake_bus.py` menyimulasikan bus Protocol 2.0 (20 servo XM430 dan perangkat dengan ID 200) melalui terminal semu (PTY). Dengan ROS 2 Jazzy dan `dynamixel_sdk` versi 4.0.3, Sync Read berhasil pada seluruh 20 servo di 50 Hz dan pada sebagian servo di 100 Hz tanpa kegagalan pembacaan. Skrip mengonversi nilai bertanda dengan benar. Saat daya mati, port tidak ditemukan, atau port sedang digunakan, skrip berhenti dan menampilkan pesan yang menjelaskan penyebabnya.
+- `test/fake_joint_states.py` memublikasikan pesan pada topik `/robotis/present_joint_states` dengan frekuensi 125 Hz. Nilai `effort` dikodekan dengan cara yang sama seperti pada `robotis_controller`. Skrip `rekam_arus_ros.py` berhasil memperoleh kembali nilai arus dalam mA secara tepat dan memberi peringatan jika semua nilai `effort` bernilai 0 atau jika tidak ada pesan yang diterima.
 
-Neither script has run on the physical robot yet.
+Kedua skrip belum diuji pada robot fisik.
